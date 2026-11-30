@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.venv/
+dist/
+build/
+logs/
+*.log
+Thumbs.db
+.DS_Store
+*.db
+__pycache__/
+.pytest_cache/
