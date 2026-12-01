@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Campaign editor</title>
+    <style>
+      :root {
+        --bg: #f3f4f6;
+        --line: #d1d5db;
+        --text: #111827;
+        --muted: #6b7280;
+        --dirty: #fef3c7;
+        --dirty-border: #f59e0b;
+        --removed: #9ca3af;
+        --btn: #93c5fd;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: "Segoe UI", system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        padding: 1.5rem;
+      }
+      nav a {
+        color: #1d4ed8;
+        margin-right: 1rem;
+      }
+      h1 {
+        margin: 0.75rem 0 1rem;
+        font-size: 1.4rem;
+      }
+      .bar {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-bottom: 1rem;
+      }
+      input,
+      button,
+      select {
+        padding: 0.45rem 0.6rem;
+        border: 1px solid #111;
+        background: #fff;
+        font: inherit;
+      }
+      button {
+        background: var(--btn);
+        cursor: pointer;
+        font-weight: 600;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .stream {
+        background: #fff;
+        border: 2px solid var(--line);
+        margin-bottom: 1rem;
+        padding: 0.75rem;
+      }
+      .stream.dirty {
+        background: var(--dirty);
+        border-color: var(--dirty-border);
+      }
+      .stream-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-bottom: 0.5rem;
+      }
+      .stream-head h2 {
+        margin: 0;
+        font-size: 1.05rem;
+      }
+      .badge {
+        font-size: 0.75rem;
+        color: #92400e;
+        font-weight: 700;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.92rem;
+      }
+      th,
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 0.4rem;
+        text-align: left;
+      }
+      tr.removed td {
+        color: var(--removed);
+      }
+      .actions {
+        display: flex;
+        gap: 0.35rem;
+        flex-wrap: wrap;
+      }
+      .add-row {
+        display: flex;
+        gap: 0.5rem;
+        margin-top: 0.75rem;
+        flex-wrap: wrap;
+        align-items: start;
+      }
+      #suggest {
+        border: 1px solid #111;
+        background: #fff;
+        max-height: 160px;
+        overflow: auto;
+        display: none;
+        width: min(420px, 100%);
+      }
+      #suggest button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        background: #fff;
+        font-weight: 400;
+      }
+      #msg {
+        margin: 0.5rem 0 1rem;
+        white-space: pre-wrap;
+        display: none;
+        padding: 0.6rem;
+        border: 1px solid var(--line);
+        background: #fff;
+      }
+      #msg.err {
+        color: #991b1b;
+        border-color: #991b1b;
+      }
+      #msg.ok {
+        color: #065f46;
+        border-color: #065f46;
+      }
+      .plain {
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <a href="/">New campaign</a>
+      <a href="/editor">Editor</a>
+      <a href="/docs">API docs</a>
+    </nav>
+    <h1>Campaign editor</h1>
+
+    <div class="bar">
+      <label
+        >Campaign ID
+        <input id="campaignId" type="number" min="1" placeholder="например 923"
+      /></label>
+      <button id="fetchBtn" type="button">Fetch streams</button>
+      <button id="reloadBtn" type="button">Reload local</button>
+    </div>
+    <div id="msg"></div>
+    <div id="root"></div>
+
+    <script>
+      let state = null;
+      let selectedOfferId = null;
+      let timer = null;
+
+      const msg = document.getElementById("msg");
+      const root = document.getElementById("root");
+
+      function showMsg(ok, text) {
+        msg.style.display = "block";
+        msg.className = ok ? "ok" : "err";
+        msg.textContent = text;
+      }
+
+      async function api(url, options = {}) {
+        const res = await fetch(url, {
+          headers: {
+            "Content-Type": "application/json",
+            ...(options.headers || {}),
+          },
+          ...options,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const detail = data.detail;
+          throw new Error(
+            typeof detail === "string"
+              ? detail
+              : JSON.stringify(detail || data),
+          );
+        }
+        return data;
+      }
+
+      function campaignId() {
+        return Number(document.getElementById("campaignId").value);
+      }
+
+      async function fetchStreams() {
+        const id = campaignId();
+        if (!id) return showMsg(false, "Укажи campaign id");
+        try {
+          state = await api(`/api/campaigns/${id}/fetch`, { method: "POST" });
+          showMsg(true, `Загружено: ${state.name} (#${state.keitaro_id})`);
+          render();
+        } catch (e) {
+          showMsg(false, String(e.message || e));
+        }
+      }
+
+      async function reloadLocal() {
+        const id = campaignId();
+        if (!id) return showMsg(false, "Укажи campaign id");
+        try {
+          state = await api(`/api/campaigns/${id}`);
+          showMsg(true, `Локально: ${state.name}`);
+          render();
+        } catch (e) {
+          showMsg(false, String(e.message || e));
+        }
+      }
+
+      async function mutate(url, options) {
+        try {
+          state = await api(url, options);
+          showMsg(true, "Ок");
+          render();
+        } catch (e) {
+          showMsg(false, String(e.message || e));
+        }
+      }
+
+      function render() {
+        if (!state) {
+          root.innerHTML = "";
+          return;
+        }
+        root.innerHTML = "";
+        const title = document.createElement("p");
+        title.innerHTML = `<strong>${state.name}</strong> · keitaro_id=${state.keitaro_id} · alias=${state.alias}`;
+        root.appendChild(title);
+
+        state.streams.forEach((stream) => {
+          const box = document.createElement("section");
+          box.className = "stream" + (stream.dirty ? " dirty" : "");
+
+          const head = document.createElement("div");
+          head.className = "stream-head";
+          head.innerHTML = `
+          <h2>#${stream.keitaro_id} ${stream.name}</h2>
+          <div class="actions">
+            ${stream.dirty ? '<span class="badge">UNPUBLISHED</span>' : ""}
+            ${
+              stream.is_offer_stream
+                ? `
+              <button data-act="push" data-sid="${stream.id}" ${stream.dirty ? "" : "disabled"}>Push</button>
+              <button data-act="cancel" data-sid="${stream.id}" ${stream.dirty ? "" : "disabled"}>Cancel</button>
+            `
+                : ""
+            }
+          </div>
+        `;
+          box.appendChild(head);
+
+          if (!stream.is_offer_stream) {
+            const plain = document.createElement("div");
+            plain.className = "plain";
+            plain.textContent = "Поток без офферов";
+            box.appendChild(plain);
+            root.appendChild(box);
+            return;
+          }
+
+          const table = document.createElement("table");
+          table.innerHTML = `
+          <thead>
+            <tr>
+              <th>Offer</th>
+              <th>Share %</th>
+              <th>Pin</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        `;
+          const tbody = table.querySelector("tbody");
+          stream.offers.forEach((o) => {
+            const tr = document.createElement("tr");
+            if (o.status === "removed") tr.className = "removed";
+            tr.innerHTML = `
+            <td>#${o.offer_id} ${o.offer_name || ""}</td>
+            <td>${o.share}</td>
+            <td>
+              ${
+                o.status === "active"
+                  ? `<input type="checkbox" data-act="pin" data-sid="${stream.id}" data-oid="${o.offer_id}" ${o.pinned ? "checked" : ""} />`
+                  : "—"
+              }
+            </td>
+            <td class="actions">
+              ${
+                o.status === "active"
+                  ? `<button data-act="remove" data-sid="${stream.id}" data-oid="${o.offer_id}">Remove</button>`
+                  : `<button data-act="bring" data-sid="${stream.id}" data-oid="${o.offer_id}">Bring back</button>`
+              }
+            </td>
+          `;
+            tbody.appendChild(tr);
+          });
+          box.appendChild(table);
+
+          const add = document.createElement("div");
+          add.className = "add-row";
+          add.innerHTML = `
+          <input class="offer-search" data-sid="${stream.id}" placeholder="поиск оффера..." style="min-width:260px" />
+          <input type="hidden" class="offer-id" data-sid="${stream.id}" />
+          <button data-act="add" data-sid="${stream.id}">Add offer</button>
+          <div class="suggest" data-sid="${stream.id}" style="display:none;grid-column:1/-1"></div>
+        `;
+          box.appendChild(add);
+          root.appendChild(box);
+        });
+      }
+
+      root.addEventListener("click", async (e) => {
+        const btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        const act = btn.dataset.act;
+        const sid = Number(btn.dataset.sid);
+        const oid = Number(btn.dataset.oid);
+        if (act === "push")
+          return mutate(`/api/streams/${sid}/push`, { method: "POST" });
+        if (act === "cancel")
+          return mutate(`/api/streams/${sid}/cancel`, { method: "POST" });
+        if (act === "remove")
+          return mutate(`/api/streams/${sid}/offers/${oid}`, {
+            method: "DELETE",
+          });
+        if (act === "bring")
+          return mutate(`/api/streams/${sid}/offers/${oid}/bring-back`, {
+            method: "POST",
+          });
+        if (act === "add") {
+          const hidden = root.querySelector(`.offer-id[data-sid="${sid}"]`);
+          const offerId = Number(hidden && hidden.value);
+          if (!offerId) return showMsg(false, "Выбери оффер из подсказок");
+          await mutate(`/api/streams/${sid}/offers`, {
+            method: "POST",
+            body: JSON.stringify({ offer_id: offerId }),
+          });
+          if (hidden) hidden.value = "";
+          const input = root.querySelector(`.offer-search[data-sid="${sid}"]`);
+          if (input) input.value = "";
+        }
+      });
+
+      root.addEventListener("change", async (e) => {
+        const el = e.target;
+        if (el.matches('input[type="checkbox"][data-act="pin"]')) {
+          await mutate(
+            `/api/streams/${el.dataset.sid}/offers/${el.dataset.oid}/pin`,
+            { method: "POST", body: JSON.stringify({ pinned: el.checked }) },
+          );
+        }
+      });
+
+      root.addEventListener("input", (e) => {
+        const input = e.target;
+        if (!input.classList.contains("offer-search")) return;
+        const sid = input.dataset.sid;
+        const suggest = root.querySelector(`.suggest[data-sid="${sid}"]`);
+        const hidden = root.querySelector(`.offer-id[data-sid="${sid}"]`);
+        if (hidden) hidden.value = "";
+        clearTimeout(timer);
+        const q = input.value.trim();
+        if (!q) {
+          suggest.style.display = "none";
+          suggest.innerHTML = "";
+          return;
+        }
+        timer = setTimeout(async () => {
+          try {
+            const items = await api("/api/offers?q=" + encodeURIComponent(q));
+            suggest.innerHTML = "";
+            items.slice(0, 15).forEach((o) => {
+              const b = document.createElement("button");
+              b.type = "button";
+              b.textContent = `#${o.id} — ${o.name}`;
+              b.onclick = () => {
+                input.value = `#${o.id} — ${o.name}`;
+                hidden.value = o.id;
+                suggest.style.display = "none";
+              };
+              suggest.appendChild(b);
+            });
+            suggest.style.display = items.length ? "block" : "none";
+          } catch (err) {
+            showMsg(false, String(err.message || err));
+          }
+        }, 250);
+      });
+
+      document.getElementById("fetchBtn").onclick = fetchStreams;
+      document.getElementById("reloadBtn").onclick = reloadLocal;
+    </script>
+  </body>
+</html>

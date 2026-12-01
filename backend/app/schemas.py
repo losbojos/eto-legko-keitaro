@@ -44,3 +44,11 @@ class CreateCampaignResponse(BaseModel):
     geo_stream_id: int
     offer_stream_id: int
     offer_id: int
+
+
+class AddOfferRequest(BaseModel):
+    offer_id: int = Field(gt=0)
+
+
+class PinOfferRequest(BaseModel):
+    pinned: bool
